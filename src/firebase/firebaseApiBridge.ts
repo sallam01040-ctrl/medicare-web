@@ -515,11 +515,22 @@ async function resizeImageToJpegDataUrl(file: File): Promise<string> {
   });
 }
 
-async function buildAppointmentDetailDto(apptId: string, d: DocumentData): Promise<AppointmentDetailDto> {
+async function buildAppointmentDetailDto(
+  apptId: string,
+  d: DocumentData,
+  viewer?: { uid: string; role: Role },
+): Promise<AppointmentDetailDto> {
   const db = getFirebaseDb();
+  const rxQuery =
+    viewer?.role === 'ADMIN'
+      ? query(collection(db, 'prescriptions'), where('appointmentId', '==', apptId))
+      : viewer?.uid === String(d.doctorId ?? '')
+        ? query(collection(db, 'prescriptions'), where('doctorId', '==', String(d.doctorId ?? '')))
+        : query(collection(db, 'prescriptions'), where('patientId', '==', String(d.patientId ?? '')));
+
   const [noteSnap, rxSnap, reviewSnap] = await Promise.all([
     getDoc(doc(db, 'visit_notes', apptId)),
-    getDocs(query(collection(db, 'prescriptions'), where('appointmentId', '==', apptId))),
+    getDocs(rxQuery),
     getDoc(doc(db, 'reviews', apptId)),
   ]);
 
@@ -558,6 +569,7 @@ async function buildAppointmentDetailDto(apptId: string, d: DocumentData): Promi
     : null;
 
   const prescriptions = rxSnap.docs
+    .filter((rxDoc) => rxDoc.data().appointmentId === apptId)
     .map((rxDoc) => {
       const r = rxDoc.data();
       const items: PrescriptionItemDto[] = Array.isArray(r.items)
@@ -1817,7 +1829,7 @@ export async function firebaseApiRequest<T>(
         toStatus: 'PENDING',
       });
 
-      return (await buildAppointmentDetailDto(appointmentId, apptDocData)) as T;
+      return (await buildAppointmentDetailDto(appointmentId, apptDocData, { uid, role: user.role })) as T;
     }
 
     if (pathname === '/api/v1/appointments' && method === 'GET') {
@@ -1897,7 +1909,7 @@ export async function firebaseApiRequest<T>(
           from: 'PENDING',
           to: 'CONFIRMED',
         });
-        return (await buildAppointmentDetailDto(apptId, updatedData)) as T;
+        return (await buildAppointmentDetailDto(apptId, updatedData, { uid, role: user.role })) as T;
       }
 
       if (action === 'reject' && method === 'POST') {
@@ -1943,7 +1955,7 @@ export async function firebaseApiRequest<T>(
           from: 'PENDING',
           to: 'REJECTED',
         });
-        return (await buildAppointmentDetailDto(apptId, updatedData)) as T;
+        return (await buildAppointmentDetailDto(apptId, updatedData, { uid, role: user.role })) as T;
       }
 
       if (action === 'cancel' && method === 'POST') {
@@ -2038,7 +2050,7 @@ export async function firebaseApiRequest<T>(
           to: 'CANCELLED',
           cancelledBy,
         });
-        return (await buildAppointmentDetailDto(apptId, updatedData)) as T;
+        return (await buildAppointmentDetailDto(apptId, updatedData, { uid, role: user.role })) as T;
       }
 
       if (action === 'reschedule' && method === 'POST') {
@@ -2180,7 +2192,7 @@ export async function firebaseApiRequest<T>(
           oldStartAt,
           newStartAt,
         });
-        return (await buildAppointmentDetailDto(apptId, updatedData)) as T;
+        return (await buildAppointmentDetailDto(apptId, updatedData, { uid, role: user.role })) as T;
       }
 
       if ((action === 'complete' || action === 'no-show') && method === 'POST') {
@@ -2222,7 +2234,7 @@ export async function firebaseApiRequest<T>(
           from: 'CONFIRMED',
           to: targetStatus,
         });
-        return (await buildAppointmentDetailDto(apptId, updatedData)) as T;
+        return (await buildAppointmentDetailDto(apptId, updatedData, { uid, role: user.role })) as T;
       }
 
       if (action === 'visit-note' && method === 'PUT') {
@@ -2384,7 +2396,7 @@ export async function firebaseApiRequest<T>(
       if (user.role !== 'ADMIN' && d.patientId !== uid && d.doctorId !== uid) {
         throw new ApiError({ status: 403, code: 'FORBIDDEN', detail: 'You do not have access to this appointment.' });
       }
-      return (await buildAppointmentDetailDto(apptId, d)) as T;
+      return (await buildAppointmentDetailDto(apptId, d, { uid, role: user.role })) as T;
     }
 
     const rxCancelMatch = pathname.match(/^\/api\/v1\/prescriptions\/([^/]+)\/cancel$/);
